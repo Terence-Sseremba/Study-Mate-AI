@@ -1,3 +1,6 @@
+import type { LearningDirectionV1 } from './learningDirection.ts';
+import type { SessionLifecycleV1, SourceScopeV1, UnsupportedSessionExtension } from './sessionLifecycle.ts';
+
 /**
  * StudyMate AI — Core TypeScript Contracts
  * Designed for Multimodal AI Hackathon 2026, Track D
@@ -115,6 +118,11 @@ export interface TutorMessage {
   failedQuestion?: string;
   failedMaterialFilter?: string;
   failedSelectedMaterialIds?: string[];
+  requestScope?: {
+    mode: TutorInteractionMode;
+    sourceSignature: string;
+    directionRevision: number;
+  };
 }
 
 export type DifficultyLevel = 'foundational' | 'foundation' | 'intermediate' | 'advanced';
@@ -254,5 +262,8 @@ export interface TutorSession {
   messages: TutorMessage[];
   interactionMode?: TutorInteractionMode;
   mode?: TutorInteractionMode;
+  learningDirection?: LearningDirectionV1 | UnsupportedSessionExtension;
+  sourceScope?: SourceScopeV1 | UnsupportedSessionExtension;
+  lifecycle?: SessionLifecycleV1 | UnsupportedSessionExtension;
 }
 

@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { useTutorSessions } from './hooks/useTutorSessions';
+import { isManagedSession } from './lib/tutorSessionState';
 import { AppShell, SectionType } from './components/layout/AppShell';
 import { WorkspaceView } from './components/workspace/WorkspaceView';
 import { SourceChunkViewerModal } from './components/common/SourceChunkViewerModal';
@@ -11,7 +13,6 @@ import {
   INITIAL_QUIZ_QUESTIONS,
   INITIAL_TOPIC_MASTERY,
   INITIAL_QUIZ_ATTEMPTS,
-  INITIAL_TUTOR_MESSAGES,
 } from './data/sampleCurriculum';
 
 import {
@@ -27,10 +28,6 @@ import {
   setStoredTutorPreferences,
   getStoredReviewRecords,
   setStoredReviewRecords,
-  getStoredTutorInteractionMode,
-  setStoredTutorInteractionMode,
-  getStoredSessions,
-  setStoredSessions,
   getStoredNotes,
   setStoredNotes,
 } from './lib/storage';
@@ -127,14 +124,16 @@ export default function App() {
   });
 
   const [questions] = useState(INITIAL_QUIZ_QUESTIONS);
-  const [activeSessionId, setActiveSessionId] = useState<string>(() => `session-${Date.now()}`);
-  const [tutorMessages, setTutorMessages] = useState<TutorMessage[]>(INITIAL_TUTOR_MESSAGES);
-  const [pastSessions, setPastSessions] = useState<TutorSession[]>(() => getStoredSessions());
+  const sessions = useTutorSessions(materials, tutorPreferences, student.name || 'Student');
+  const { active, coordinator } = sessions;
+  const activeSessionId = active.id;
+  const tutorMessages = active.messages;
+  const tutorInteractionMode = active.interactionMode || active.mode || 'smart_tutor';
+  const isTutorLoading = sessions.pending;
+  const pastSessions = sessions.state.sessions.filter(s => s.messages.length > 0 ||
+    (isManagedSession(s) && (s.learningDirection.revision > 0 || s.lifecycle.requests.length > 0)))
+    .slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const [savedNotes, setSavedNotes] = useState<SavedStudyNote[]>(() => getStoredNotes());
-  const [isTutorLoading, setIsTutorLoading] = useState(false);
-  const [tutorInteractionMode, setTutorInteractionMode] = useState<TutorInteractionMode>(() =>
-    getStoredTutorInteractionMode()
-  );
 
   // Automatically synchronize organized topics from uploaded materials into masteryTopics
   useEffect(() => {
@@ -214,36 +213,16 @@ export default function App() {
     });
   }, [materials]);
 
-  // Persist active conversation into pastSessions whenever user messages exist
-  useEffect(() => {
-    const userMessages = tutorMessages.filter((m) => m.role === 'user');
-    if (userMessages.length === 0) return;
-
-    const firstUserText = userMessages[0].text.trim();
-    const sessionTitle =
-      firstUserText.length > 60 ? `${firstUserText.slice(0, 57)}...` : firstUserText;
-    const now = new Date().toISOString();
-
-    setPastSessions((prev) => {
-      const existing = prev.find((s) => s.id === activeSessionId);
-      const updatedSession: TutorSession = {
-        id: activeSessionId,
-        title: existing?.title || sessionTitle || 'Study Conversation',
-        createdAt: existing?.createdAt || userMessages[0].timestamp || now,
-        updatedAt: now,
-        messages: tutorMessages,
-        interactionMode: tutorInteractionMode,
-      };
-      const next = [updatedSession, ...prev.filter((s) => s.id !== activeSessionId)].slice(0, 25);
-      setStoredSessions(next);
-      return next;
-    });
-  }, [tutorMessages, activeSessionId, tutorInteractionMode]);
-
-  const handleTutorModeChange = (mode: TutorInteractionMode) => {
-    setTutorInteractionMode(mode);
-    setStoredTutorInteractionMode(mode);
-  };
+  const handleTutorModeChange = (mode: TutorInteractionMode) => sessions.act(() => {
+    if (!isManagedSession(active)) throw new Error('Conversation is read-only.');
+    coordinator.changeScope(active.id, active.sourceScope, mode);
+  });
+  const setActiveMaterialFilter = (materialId: string | undefined) => sessions.act(() => {
+    if (!isManagedSession(active)) throw new Error('Conversation is read-only.');
+    coordinator.changeScope(active.id, { version: 1,
+      selectedMaterialIds: materialId ? [materialId] : active.sourceScope.selectedMaterialIds,
+      ...(materialId ? { materialIdFilter: materialId } : {}) }, tutorInteractionMode);
+  });
 
   // Inspector modal state
   const [inspectorModalOpen, setInspectorModalOpen] = useState(false);
@@ -251,7 +230,7 @@ export default function App() {
   const [inspectedCitation, setInspectedCitation] = useState<SourceCitation | null>(null);
 
   // Active contextual routing states
-  const [activeMaterialFilter, setActiveMaterialFilter] = useState<string | undefined>(undefined);
+  const activeMaterialFilter = isManagedSession(active) ? active.sourceScope.materialIdFilter : undefined;
   const [tutorInitialPrompt, setTutorInitialPrompt] = useState<string | undefined>(undefined);
   const [preselectedTopicId, setPreselectedTopicId] = useState<string | undefined>(undefined);
   const [preselectedPracticeMethod, setPreselectedPracticeMethod] = useState<PracticeMethod>('active_recall');
@@ -323,16 +302,18 @@ export default function App() {
     const updated = [normalized, ...materials];
     setMaterials(updated);
     setStoredMaterials(updated);
+    if (isManagedSession(active)) sessions.act(() => coordinator.changeScope(active.id, { version: 1,
+      selectedMaterialIds: [...active.sourceScope.selectedMaterialIds, normalized.id] }, tutorInteractionMode));
   };
 
   // Delete material handler
   const handleDeleteMaterial = (materialId: string) => {
+    if (isManagedSession(active)) sessions.act(() => coordinator.changeScope(active.id, {
+      version: 1, selectedMaterialIds: active.sourceScope.selectedMaterialIds.filter(id => id !== materialId),
+    }, tutorInteractionMode));
     const updated = materials.filter((m) => m.id !== materialId);
     setMaterials(updated);
     setStoredMaterials(updated);
-    if (activeMaterialFilter === materialId) {
-      setActiveMaterialFilter(undefined);
-    }
   };
 
   // Modal inspection triggers
@@ -384,179 +365,19 @@ export default function App() {
     setCurrentSection('workspace');
   };
 
-  const handleSendMessage = async (
-    question: string,
-    materialId?: string,
-    isRetry = false,
-    selectedMaterialIds?: string[]
-  ) => {
-    if (!isRetry) {
-      const userMsg: TutorMessage = {
-        id: `msg-user-${Date.now()}`,
-        role: 'user',
-        text: question,
-        timestamp: new Date().toISOString(),
-        isGroundingVerified: false,
-        interactionMode: tutorInteractionMode,
-      };
-      setTutorMessages((prev) => [...prev, userMsg]);
-    }
-
-    setIsTutorLoading(true);
-
-    try {
-      const response = await fetch('/api/tutor/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question,
-          materialId,
-          selectedMaterialIds,
-          materials,
-          studentName: student?.name || 'Student',
-          mode: tutorInteractionMode,
-          interactionMode: tutorInteractionMode,
-          history: tutorMessages.filter((message) => !message.errorState).slice(-30),
-          preferences: tutorPreferences,
-        }),
-      });
-
-      const contentType = response.headers.get('content-type') || '';
-      const isJson = contentType.includes('application/json');
-
-      if (!response.ok) {
-        let serverErrorMsg: string | undefined;
-        if (isJson) {
-          try {
-            const errPayload = await response.json();
-            if (typeof errPayload?.error === 'string' && errPayload.error.trim()) {
-              serverErrorMsg = errPayload.error.trim();
-            }
-          } catch {
-            // Ignore malformed JSON on error response
-          }
-        }
-        const statusErr: any = new Error(
-          serverErrorMsg || `HTTP ${response.status}: Failed to reach tutor API`
-        );
-        statusErr.status = response.status;
-        statusErr.serverMessage = serverErrorMsg;
-        throw statusErr;
-      }
-
-      if (!isJson) {
-        throw new Error('Received non-JSON response from tutor endpoint');
-      }
-
-      const data = await response.json();
-      const answerText = data.answer || data.text || '';
-
-      const assistantMsg: TutorMessage = {
-        id: `msg-assistant-${Date.now()}`,
-        role: 'assistant',
-        text: answerText,
-        timestamp: new Date().toISOString(),
-        citations: data.citations || [],
-        isGroundingVerified: data.isGroundingVerified ?? (data.citations && data.citations.length > 0),
-        sourceLabel:
-          data.sourceLabel ||
-          (data.citations && data.citations.length > 0
-            ? 'Based on Your Study Materials'
-            : data.route === 'insufficient'
-            ? undefined
-            : 'General Knowledge'),
-        interactionMode: tutorInteractionMode,
-        route: data.route || 'grounded',
-        modelUsed: data.model || data.modelUsed || 'StudyMate AI',
-        isSimulated: data.isSimulated || false,
-      };
-
-      setTutorMessages((prev) => [...prev, assistantMsg]);
-    } catch (err: any) {
-      console.warn('API chat request encountered error:', err);
-
-      const status = err?.status;
-      const isTimeout =
-        status === 504 ||
-        err?.name === 'AbortError' ||
-        err?.message?.toLowerCase()?.includes('timeout') ||
-        err?.message?.toLowerCase()?.includes('longer than expected');
-      const isRateLimit = status === 429;
-      const userErrorMessage =
-        err?.serverMessage ||
-        (isTimeout
-          ? 'StudyMate is taking longer than expected. Please try again.'
-          : isRateLimit
-          ? 'AI usage limit reached. Please try again in a moment.'
-          : "StudyMate's AI service is temporarily unavailable. Please retry.");
-
-      const failureMsg: TutorMessage = {
-        id: `msg-tutor-err-${Date.now()}`,
-        role: 'assistant',
-        text: userErrorMessage,
-        timestamp: new Date().toISOString(),
-        isGroundingVerified: false,
-        errorState: true,
-        canRetry: true,
-        failedQuestion: question,
-        failedMaterialFilter: materialId,
-        failedSelectedMaterialIds: selectedMaterialIds,
-        interactionMode: tutorInteractionMode,
-        route: 'error',
-      };
-      setTutorMessages((prev) => [...prev, failureMsg]);
-    } finally {
-      setIsTutorLoading(false);
-    }
-  };
+  const handleSendMessage = async (question: string) => sessions.send(question);
 
   const handleRetryMessage = async (failedMsg: TutorMessage) => {
-    setTutorMessages((prev) => prev.filter((m) => m.id !== failedMsg.id));
-    if (failedMsg.failedQuestion) {
-      await handleSendMessage(
-        failedMsg.failedQuestion,
-        failedMsg.failedMaterialFilter,
-        true,
-        failedMsg.failedSelectedMaterialIds
-      );
-    }
+    const request = sessions.requests.find(r => r.responseMessageId === failedMsg.id);
+    if (!request) return;
+    try { await coordinator.retry(active.id, request.requestId); }
+    catch (e) { sessions.act(() => { throw e; }); }
   };
-
-  const handleClearTutorHistory = () => {
-    setActiveSessionId(`session-${Date.now()}`);
-    setTutorMessages(INITIAL_TUTOR_MESSAGES);
-  };
-
-  const handleNewSession = () => {
-    setActiveSessionId(`session-${Date.now()}`);
-    setTutorMessages([]);
-  };
-
-  const handleSelectSession = (sessionOrId: TutorSession | string) => {
-    const session =
-      typeof sessionOrId === 'string'
-        ? pastSessions.find((s) => s.id === sessionOrId)
-        : sessionOrId;
-    if (!session) return;
-    setActiveSessionId(session.id);
-    setTutorMessages(session.messages);
-    const mode = session.interactionMode || session.mode;
-    if (mode) {
-      handleTutorModeChange(mode);
-    }
-  };
-
-  const handleDeleteSession = (sessionId: string) => {
-    setPastSessions((prev) => {
-      const next = prev.filter((s) => s.id !== sessionId);
-      setStoredSessions(next);
-      return next;
-    });
-    if (activeSessionId === sessionId) {
-      setActiveSessionId(`session-${Date.now()}`);
-      setTutorMessages([]);
-    }
-  };
+  const handleNewSession = () => sessions.act(() => { coordinator.newSession(); });
+  const handleClearTutorHistory = handleNewSession;
+  const handleSelectSession = (sessionOrId: TutorSession | string) =>
+    sessions.act(() => coordinator.select(typeof sessionOrId === 'string' ? sessionOrId : sessionOrId.id));
+  const handleDeleteSession = (sessionId: string) => sessions.act(() => coordinator.delete(sessionId));
 
   const handleSaveNote = (note: Omit<SavedStudyNote, 'id' | 'createdAt'>) => {
     const newNote: SavedStudyNote = {
@@ -720,6 +541,20 @@ export default function App() {
         activeCourse={activeCourse}
         onSelectCourse={setActiveCourse}
       >
+        {(sessions.error || sessions.unsaved || !sessions.writable) && (
+          <div role="alert" className="absolute top-0 inset-x-0 z-40 p-3 bg-amber-50 text-amber-900 text-sm">
+            {sessions.error || (sessions.unsaved ? 'A completed response is in memory but could not be saved. Keep this tab open and retry saving.' : 'This conversation uses an unsupported or invalid format and is read-only.')}
+            <button type="button" className="ml-3 underline" onClick={sessions.retrySave}>Retry saving</button>
+          </div>
+        )}
+        {sessions.requests.some(r => r.status === 'interrupted') && (
+          <div role="status" className="absolute top-0 inset-x-0 z-30 p-3 bg-slate-50 text-sm">
+            A request was interrupted by a reload. It has not been replayed.
+            {sessions.requests.at(-1)?.status === 'interrupted' && <button type="button" className="ml-3 underline"
+              onClick={() => { const request = sessions.requests.at(-1)!;
+                void coordinator.retry(active.id, request.requestId).catch(e => sessions.act(() => { throw e; })); }}>Retry interrupted request</button>}
+          </div>
+        )}
         <WorkspaceView
           preferredName={isFirstVisit ? undefined : student.name}
           materials={materials}
@@ -731,6 +566,10 @@ export default function App() {
           onOpenCitation={handleOpenCitation}
           onInspectMaterial={handleInspectMaterial}
           isLoading={isTutorLoading}
+          conversationReadOnly={!sessions.writable}
+          selectedSourceIds={isManagedSession(active) ? active.sourceScope.selectedMaterialIds : []}
+          onSelectedSourcesChange={(ids) => sessions.act(() => coordinator.changeScope(active.id,
+            { version: 1, selectedMaterialIds: ids }, tutorInteractionMode))}
           interactionMode={tutorInteractionMode}
           onModeChange={handleTutorModeChange}
           quizAttempts={quizAttempts}

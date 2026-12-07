@@ -72,6 +72,10 @@ interface WorkspaceViewProps {
   onOpenCitation: (citation: SourceCitation) => void;
   onInspectMaterial: (material: StudyMaterial) => void;
   isLoading: boolean;
+  conversationReadOnly?: boolean;
+  selectedSourceIds: string[];
+  onSelectedSourcesChange: (ids: string[]) => void;
+  learningDirectionSlot?: React.ReactNode;
   interactionMode: TutorInteractionMode;
   onModeChange: (mode: TutorInteractionMode) => void;
   quizAttempts: QuizAttempt[];
@@ -112,6 +116,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   onOpenCitation,
   onInspectMaterial,
   isLoading,
+  conversationReadOnly = false,
+  selectedSourceIds,
+  onSelectedSourcesChange,
+  learningDirectionSlot,
   interactionMode,
   onModeChange,
   quizAttempts,
@@ -636,32 +644,14 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [sourceDropdownOpen, setSourceDropdownOpen] = useState(false);
-  const [activeGroundingIds, setActiveGroundingIds] = useState<Record<string, boolean>>(() => {
-    const map: Record<string, boolean> = {};
-    materials.forEach((m) => {
-      map[m.id] = true;
-    });
-    return map;
-  });
-
-  // Sync activeGroundingIds whenever materials list changes
-  useEffect(() => {
-    setActiveGroundingIds((prev) => {
-      const next: Record<string, boolean> = {};
-      materials.forEach((m) => {
-        next[m.id] = prev[m.id] !== undefined ? prev[m.id] : true;
-      });
-      return next;
-    });
-  }, [materials]);
-
-  // Selected material IDs for retrieval grounding
-  const selectedMaterialIds = materials
-    .filter((m) => activeGroundingIds[m.id] !== false)
-    .map((m) => m.id);
+  const selectedMaterialIds = materials.filter(m => selectedSourceIds.includes(m.id)).map(m => m.id);
+  const activeGroundingIds = Object.fromEntries(materials.map(m => [m.id, selectedSourceIds.includes(m.id)]));
 
   // Composer Input state
   const [inputText, setInputText] = useState(initialQuestionPrompt || '');
+  const activeSessionRef = useRef(activeSessionId);
+  activeSessionRef.current = activeSessionId;
+  useEffect(() => { setInputText(''); }, [activeSessionId]);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [savedNotesToast, setSavedNotesToast] = useState(false);
   const [isProcessingUpload, setIsProcessingUpload] = useState(false);
@@ -712,13 +702,9 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
   // Handle source checkbox toggle
   const toggleGrounding = (materialId: string) => {
-    if (activeMaterialFilter && onMaterialFilterChange) {
-      onMaterialFilterChange(undefined);
-    }
-    setActiveGroundingIds((prev) => ({
-      ...prev,
-      [materialId]: prev[materialId] === false ? true : false,
-    }));
+    if (conversationReadOnly) return;
+    onSelectedSourcesChange(selectedMaterialIds.includes(materialId)
+      ? selectedMaterialIds.filter(id => id !== materialId) : [...selectedMaterialIds, materialId]);
   };
 
   // Upload handler for real files
@@ -728,7 +714,6 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     try {
       const newMaterial = await processUploadedDocument(file);
       onAddMaterial(newMaterial);
-      setActiveGroundingIds((prev) => ({ ...prev, [newMaterial.id]: true }));
       setSourceDropdownOpen(false);
     } catch (err: any) {
       console.error('File upload error:', err);
@@ -757,7 +742,6 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         title: cleanTitle,
       };
       onAddMaterial(newMaterial);
-      setActiveGroundingIds((prev) => ({ ...prev, [newMaterial.id]: true }));
     } catch {
       const matId = `mat-pasted-${Date.now()}`;
       const newMaterial: StudyMaterial = {
@@ -784,7 +768,6 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         ],
       };
       onAddMaterial(newMaterial);
-      setActiveGroundingIds((prev) => ({ ...prev, [newMaterial.id]: true }));
     }
 
     setPasteTitle('');
@@ -796,7 +779,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const handleFormSubmit = async (e?: React.FormEvent, promptOverride?: string) => {
     if (e) e.preventDefault();
     const rawText = promptOverride !== undefined ? promptOverride : inputText;
-    if (!rawText.trim() || isLoading) return;
+    if (!rawText.trim() || isLoading || conversationReadOnly) return;
     const text = rawText.trim();
     if (promptOverride === undefined) {
       setInputText('');
@@ -807,7 +790,8 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       selectedMaterialIds[0] === activeMaterialFilter
         ? activeMaterialFilter
         : undefined;
-    await onSendMessage(text, effectiveMaterialFilter, false, selectedMaterialIds);
+    try { await onSendMessage(text, effectiveMaterialFilter, false, selectedMaterialIds); }
+    catch { if (activeSessionRef.current === activeSessionId) setInputText(text); }
   };
 
   const handleCopyText = async (text: string, id: string) => {
@@ -1293,9 +1277,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 type="button"
                 onClick={() => {
                   const allSelected = activeCount === materials.length && materials.length > 0;
-                  const map: Record<string, boolean> = {};
-                  materials.forEach((m) => (map[m.id] = !allSelected));
-                  setActiveGroundingIds(map);
+                  if (!conversationReadOnly) onSelectedSourcesChange(allSelected ? [] : materials.map(m => m.id));
                 }}
               >
                 {activeCount === materials.length && materials.length > 0 ? 'Deselect All' : 'Select All'}
@@ -1591,6 +1573,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               </article>
             )}
 
+            {learningDirectionSlot}
             <div ref={chatScrollRef} />
           </div>
         </div>
@@ -1722,7 +1705,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                   aria-label="Send Query"
                   className="flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-neutral-900 hover:bg-neutral-800 text-white shadow-xs transition-transform active:scale-95 cursor-pointer disabled:opacity-40"
                   type="button"
-                  disabled={!inputText.trim() || isLoading}
+                  disabled={!inputText.trim() || isLoading || conversationReadOnly}
                   onClick={() => handleFormSubmit()}
                 >
                   <span className="material-symbols-outlined text-base">arrow_upward</span>
