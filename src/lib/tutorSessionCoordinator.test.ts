@@ -11,10 +11,10 @@ const preferences: TutorPreferences = { teachingApproach: 'direct', difficultyLe
 const message = (id: string): TutorMessage => ({ id, role: 'assistant', text: `Answer ${id}`, timestamp: now, isGroundingVerified: false });
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
-function setup(sessions: TutorSession[] = []) {
+function setup(sessions: TutorSession[] = [], initialMaterials: StudyMaterial[] = []) {
   let serial = 0;
   const disk: { sessions: TutorSession[]; writable: boolean } = { sessions: structuredClone(sessions), writable: true };
-  const sources: { materials: StudyMaterial[] } = { materials: [] };
+  const sources: { materials: StudyMaterial[] } = { materials: structuredClone(initialMaterials) };
   const calls: Array<{ snapshot: TutorRequestSnapshotV1; materials: StudyMaterial[]; signal: AbortSignal;
     resolve: (value: { message: TutorMessage; error?: { category: string; retryable: boolean } }) => void;
     reject: (reason?: unknown) => void }> = [];
@@ -230,4 +230,50 @@ test('malformed transport response becomes retryable failure rather than leaving
   assert.ok(isManagedSession(session));
   assert.equal(session.lifecycle.requests[0].status, 'failed');
   assert.equal(session.lifecycle.requests[0].error?.category, 'malformed');
+});
+
+for (const count of [0, 100, 137]) test(`startup, new session and reload preserve a library of ${count} materials`, () => {
+  const library = Array.from({ length: count }, (_, i) => ({ id: `material-${String(i).padStart(3, '0')}` })) as StudyMaterial[];
+  const h = setup([], [...library].reverse());
+  const first = h.coordinator.getSnapshot().sessions[0];
+  assert.ok(isManagedSession(first));
+  assert.deepEqual(first.sourceScope.selectedMaterialIds, library.slice(0, 100).map(m => m.id));
+  assert.equal(h.sources.materials.length, count, 'selection cap must not truncate the material library');
+  assert.ok(h.coordinator.saveUnsavedResults());
+  const restored = setup(h.disk.sessions, library);
+  assert.equal(restored.calls.length, 0);
+  assert.deepEqual(restored.coordinator.getSnapshot().sessions.find(s => s.id === first.id)?.sourceScope, first.sourceScope);
+  const nextId = restored.coordinator.newSession();
+  const next = restored.coordinator.getSnapshot().sessions.find(s => s.id === nextId)!;
+  assert.ok(isManagedSession(next));
+  assert.equal(next.sourceScope.selectedMaterialIds.length, Math.min(count, 100));
+  if (count > 100) {
+    // A material outside the initial window remains selectable after making space.
+    const selection = [...next.sourceScope.selectedMaterialIds.slice(0, 99), library[136].id];
+    restored.coordinator.changeScope(next.id, { version: 1, selectedMaterialIds: selection }, 'grounded_study');
+    assert.ok((restored.coordinator.getSnapshot().sessions.find(s => s.id === nextId)?.sourceScope?.selectedMaterialIds as string[]).includes(library[136].id));
+  }
+});
+
+test('storage retention evicts a successfully retried conversation while preserving unresolved work', async () => {
+  const h = setup();
+  const a = h.coordinator.getSnapshot().activeSessionId;
+  const sending = h.coordinator.send(a, 'Question', preferences, 'Student');
+  await tick();
+  h.calls[0].resolve({ message: message('failure'), error: { category: 'network', retryable: true } });
+  await sending;
+  const failed = h.coordinator.getSnapshot().sessions.find(s => s.id === a)!;
+  assert.ok(isManagedSession(failed));
+  let clock = 0;
+  h.dependencies.now = () => new Date(Date.parse(now) + (++clock * 1000)).toISOString();
+  for (let i = 0; i < 30; i++) h.coordinator.newSession();
+  assert.equal(h.disk.sessions.length, 25);
+  assert.ok(h.disk.sessions.some(s => s.id === a), 'unresolved failure must survive pressure');
+  const retrying = h.coordinator.retry(a, failed.lifecycle.requests[0].requestId);
+  await tick();
+  h.calls[1].resolve({ message: message('success') });
+  await retrying;
+  for (let i = 0; i < 30; i++) h.coordinator.newSession();
+  assert.equal(h.disk.sessions.length, 25);
+  assert.equal(h.disk.sessions.some(s => s.id === a), false, 'completed retry is eligible for eviction');
 });

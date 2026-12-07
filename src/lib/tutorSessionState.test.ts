@@ -227,3 +227,46 @@ test('retention pins unresolved and unknown sessions even when they exceed nomin
   const future = { ...createSession('future', 'gen', now), learningDirection: { version: 2, preserve: true } };
   assert.equal(pruneCompletedSessions({ ...state, sessions: [...state.sessions, future] }, 1).sessions.some(s => s.id === 'future'), true);
 });
+
+test('successful retry releases retention protection, including after reload', () => {
+  let state = finishRequest(begin(initial()), 'A', 'generation-A', 'request-A', answer('failure'), now,
+    { category: 'network', retryable: true });
+  state = selectSession(state, 'B');
+  assert.deepEqual(pruneCompletedSessions(state, 1).sessions.map(s => s.id), ['A', 'B']);
+  const session = state.sessions[0]; assert.ok(isManagedSession(session));
+  const request = session.lifecycle.requests[0];
+  state = beginRequest(state, 'A', { requestId: 'retry', turnId: request.turnId,
+    userMessageId: request.userMessageId, now, snapshot: request.snapshot, retryOf: request.requestId });
+  assert.equal(pruneCompletedSessions(state, 1).sessions.length, 2, 'pending retry must be protected');
+  state = finishRequest(state, 'A', 'generation-A', 'retry', answer('success'), now);
+  assert.deepEqual(pruneCompletedSessions(state, 1).sessions.map(s => s.id), ['B']);
+  const restored = { ...state, sessions: state.sessions.map(s => hydrateSession(JSON.parse(JSON.stringify(s)), now, 'ignored')) };
+  assert.deepEqual(pruneCompletedSessions(restored, 1).sessions.map(s => s.id), ['B']);
+});
+
+test('recovered interrupted requests remain protected until their retry succeeds', () => {
+  const pending = selectSession(begin(initial()), 'B');
+  const recovered = { ...pending, sessions: pending.sessions.map(s => hydrateSession(JSON.parse(JSON.stringify(s)), now, 'ignored')) };
+  assert.equal(pruneCompletedSessions(recovered, 1).sessions.length, 2);
+  const session = recovered.sessions[0]; assert.ok(isManagedSession(session));
+  const original = session.lifecycle.requests[0];
+  let state = beginRequest(recovered, 'A', { requestId: 'retry', turnId: original.turnId,
+    userMessageId: original.userMessageId, now, snapshot: original.snapshot, retryOf: original.requestId });
+  state = finishRequest(state, 'A', 'generation-A', 'retry', answer(), now);
+  assert.deepEqual(pruneCompletedSessions(state, 1).sessions.map(s => s.id), ['B']);
+});
+
+test('an unresolved failure on another turn stays protected after a later retry succeeds', () => {
+  let state = finishRequest(begin(initial()), 'A', 'generation-A', 'request-A', answer('old-failure'), now,
+    { category: 'network', retryable: true });
+  state = begin(state, 'A', 'later');
+  state = finishRequest(state, 'A', 'generation-A', 'later', answer('later-failure'), now,
+    { category: 'network', retryable: true });
+  const session = state.sessions[0]; assert.ok(isManagedSession(session));
+  const later = session.lifecycle.requests.at(-1)!;
+  state = beginRequest(state, 'A', { requestId: 'retry-later', turnId: later.turnId,
+    userMessageId: later.userMessageId, now, snapshot: later.snapshot, retryOf: later.requestId });
+  state = finishRequest(state, 'A', 'generation-A', 'retry-later', answer('success'), now);
+  state = selectSession(state, 'B');
+  assert.equal(pruneCompletedSessions(state, 1).sessions.length, 2, 'a different unresolved turn cannot be discarded');
+});

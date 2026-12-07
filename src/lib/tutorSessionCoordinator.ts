@@ -3,7 +3,7 @@ import type { LearningDirectionPanelProps } from '../types/learningDirection.ts'
 import type { TutorRequestRecordV1, TutorRequestSnapshotV1 } from '../types/sessionLifecycle.ts';
 import { addSession, beginRequest, compatibleHistory, createSession, deleteSession, finishRequest,
   hydrateSession, isManagedSession, materialVersions, pruneCompletedSessions, retrySourcesMatch,
-  selectSession, updateDirection, updateSessionScope, type SessionStore } from './tutorSessionState.ts';
+  selectSession, updateDirection, updateSessionScope, initialSourceSelection, type SessionStore } from './tutorSessionState.ts';
 
 type TransportResult = { message: TutorMessage; error?: { category: string; retryable: boolean } };
 export interface SessionCoordinatorDependencies {
@@ -36,7 +36,7 @@ export class TutorSessionCoordinator {
     const recovered = sessions.map(session => hydrateSession(session, now, dependencies.id()));
     if (new Set(recovered.map(s => s.id)).size !== recovered.length) throw new Error('Duplicate saved conversation IDs');
     const fresh = createSession(dependencies.id(), dependencies.id(), now, 'smart_tutor',
-      dependencies.materials().map(m => m.id));
+      initialSourceSelection(dependencies.materials()));
     this.current = freeze({ activeSessionId: fresh.id, sessions: [...recovered, fresh] });
   }
 
@@ -79,7 +79,7 @@ export class TutorSessionCoordinator {
   /** Reset and New share this operation; old pending conversations remain alive. */
   newSession(): string {
     const session = createSession(this.dependencies.id(), this.dependencies.id(), this.dependencies.now(),
-      'smart_tutor', this.dependencies.materials().map(m => m.id));
+      'smart_tutor', initialSourceSelection(this.dependencies.materials()));
     this.commit(addSession(this.current, session));
     return session.id;
   }
@@ -88,7 +88,8 @@ export class TutorSessionCoordinator {
     const session = this.current.sessions.find(s => s.id === sessionId);
     if (!session) return;
     const replacement = this.current.activeSessionId === sessionId
-      ? createSession(this.dependencies.id(), this.dependencies.id(), this.dependencies.now()) : undefined;
+      ? createSession(this.dependencies.id(), this.dependencies.id(), this.dependencies.now(),
+        'smart_tutor', initialSourceSelection(this.dependencies.materials())) : undefined;
     this.commit(deleteSession(this.current, sessionId, replacement));
     if (isManagedSession(session)) session.lifecycle.requests.forEach(request => this.controllers.get(request.requestId)?.abort());
   }

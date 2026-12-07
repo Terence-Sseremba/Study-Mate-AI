@@ -22,6 +22,7 @@ import {
 } from '../../lib/documentExtraction';
 import { FormattedMessageContent } from '../tutor/FormattedMessageContent';
 import { getTimeAwareGreeting } from '../../lib/greeting';
+import { initialSourceSelection, MAX_SELECTED_SOURCES } from '../../lib/tutorSessionState';
 import {
   INITIAL_QUIZ_ATTEMPTS,
   INITIAL_TOPIC_MASTERY,
@@ -678,6 +679,11 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   }, [initialQuestionPrompt]);
 
   useEffect(() => {
+    if (messages.length === 0 && !isLoading) {
+      const stream = chatScrollRef.current?.parentElement?.parentElement;
+      if (stream) stream.scrollTop = 0;
+      return;
+    }
     chatScrollRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
 
@@ -1276,11 +1282,11 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 className="text-neutral-700 hover:text-neutral-900 hover:underline cursor-pointer"
                 type="button"
                 onClick={() => {
-                  const allSelected = activeCount === materials.length && materials.length > 0;
-                  if (!conversationReadOnly) onSelectedSourcesChange(allSelected ? [] : materials.map(m => m.id));
+                  const allSelected = activeCount === Math.min(materials.length, MAX_SELECTED_SOURCES) && materials.length > 0;
+                  if (!conversationReadOnly) onSelectedSourcesChange(allSelected ? [] : initialSourceSelection(materials));
                 }}
               >
-                {activeCount === materials.length && materials.length > 0 ? 'Deselect All' : 'Select All'}
+                {activeCount === Math.min(materials.length, MAX_SELECTED_SOURCES) && materials.length > 0 ? 'Deselect All' : materials.length > MAX_SELECTED_SOURCES ? 'Select first 100' : 'Select All'}
               </button>
             </div>
           </div>
@@ -1343,6 +1349,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         {/* Main Conversation Scroll Stream */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
           <div className="max-w-3xl mx-auto space-y-4">
+            {learningDirectionSlot}
             {messages.length === 0 ? (
               <div className="py-12 px-4 max-w-xl mx-auto text-center space-y-4 animate-in fade-in duration-300">
                 <div className="w-12 h-12 mx-auto rounded-2xl bg-neutral-100 flex items-center justify-center text-neutral-800 shadow-xs border border-neutral-200">
@@ -1573,7 +1580,6 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               </article>
             )}
 
-            {learningDirectionSlot}
             <div ref={chatScrollRef} />
           </div>
         </div>
@@ -1640,6 +1646,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           <div className="relative bg-white rounded-3xl p-2.5 transition-all shadow-[0_4px_20px_rgba(0,0,0,0.06)] border border-neutral-200 focus-within:border-neutral-400 focus-within:shadow-[0_4px_24px_rgba(0,0,0,0.1)]">
             <textarea
               ref={textareaRef}
+              aria-label="Message StudyMate"
               className="w-full bg-transparent text-neutral-900 text-sm placeholder-neutral-500 focus:outline-none resize-none px-3 py-1 font-sans"
               placeholder={interactionMode === 'grounded_study'
                 ? (messages.length > 0 ? 'Reply to StudyMate...' : 'Ask about your sources...')

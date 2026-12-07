@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-test('production workspace: A/B switching, pasted upload, source controls, quiz and preferences smoke',
+test('production workspace: panel persistence, A/B switching, uploads, citations, quiz and preferences',
   { skip: !existsSync(chrome) || !existsSync('dist/index.html'), timeout: 45000 }, async () => {
     const script = `<script>
 const calls=[];const checks=[];
@@ -19,12 +19,18 @@ const wait=async predicate=>{for(let n=0;n<1000;n++){if(predicate())return;await
 const button=text=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()===text||Array.from(b.querySelectorAll('span')).some(s=>s.textContent.trim()===text));
 const setValue=(element,value)=>{Object.getOwnPropertyDescriptor(element instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(element,value);element.dispatchEvent(new Event('input',{bubbles:true}));};
 const disk=()=>JSON.parse(localStorage.getItem('studymate_tutor_sessions_v1'));
-const send=async text=>{await new Promise(r=>setTimeout(r,50));setValue(document.querySelector('textarea[rows="2"]'),text);await wait(()=>!document.querySelector('[aria-label="Send Query"]').disabled);document.querySelector('[aria-label="Send Query"]').click();};
+const send=async text=>{await new Promise(r=>setTimeout(r,50));setValue(document.querySelector('textarea[aria-label="Message StudyMate"]'),text);await wait(()=>!document.querySelector('[aria-label="Send Query"]').disabled);document.querySelector('[aria-label="Send Query"]').click();};
 const finish=(i,answer)=>calls[i].resolve(new Response(JSON.stringify({route:'general',answer,citations:[],isGroundingVerified:false}),{headers:{'content-type':'application/json'}}));
+const directionField=label=>{const target=Array.from(document.querySelectorAll('[data-testid="learning-direction-panel"] label')).find(el=>el.textContent.trim().startsWith(label));return document.getElementById(target.htmlFor);};
 async function run(){
  await wait(()=>document.querySelector('[aria-label="Send Query"]'));
+ await wait(()=>document.querySelector('[data-testid="learning-direction-panel"]'));await new Promise(r=>setTimeout(r,50));
+ setValue(directionField('Learning objective'),'Understand inheritance');await wait(()=>!button('Save Direction').disabled);button('Save Direction').click();
+ await wait(()=>disk().some(s=>s.learningDirection.objective==='Understand inheritance'&&s.messages.length===0));check(true,'mounted panel persists direction before chat');
  await send('Question A');await wait(()=>calls.length===1);const a=disk().find(s=>s.title==='Question A').id;
+ check(calls[0].snapshot.direction.objective==='Understand inheritance','Gemini envelope carries explicit panel direction');
  document.querySelector('[aria-label="New Chat"]').click();await new Promise(r=>setTimeout(r,50));
+ check(directionField('Learning objective').value==='','new conversation resets panel draft');
  await send('Question B');await wait(()=>calls.length===2);const b=disk().find(s=>s.title==='Question B').id;
  finish(1,'Answer B');finish(0,'Answer A');await wait(()=>disk().find(s=>s.id===a).messages.length===2&&disk().find(s=>s.id===b).messages.length===2);
  check(disk().find(s=>s.id===a).messages.at(-1).text==='Answer A','App routes inactive A completion correctly');
@@ -33,6 +39,7 @@ async function run(){
  await wait(()=>Array.from(document.querySelectorAll('button p')).some(p=>p.textContent==='Question A'));
  Array.from(document.querySelectorAll('button p')).find(p=>p.textContent==='Question A').closest('button').click();
  await wait(()=>Array.from(document.querySelectorAll('article')).some(e=>e.textContent.includes('Answer A')));check(true,'history selection restores A transcript');
+ await wait(()=>directionField('Learning objective').value==='Understand inheritance');check(true,'history selection restores panel direction');
  document.querySelector('[aria-label="New Chat"]').click();await wait(()=>Array.from(document.querySelectorAll('button')).some(b=>b.textContent.includes('Paste Notes')));
  Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Paste Notes')).click();
  await wait(()=>document.querySelector('textarea[rows="6"]'));setValue(document.querySelector('input[placeholder^="e.g. Professor"]'),'Inheritance Notes');setValue(document.querySelector('textarea[rows="6"]'),'Inheritance allows a child class to reuse and extend a parent class. A subclass inherits accessible members from its superclass. Method overriding replaces inherited behavior in a child class.');
@@ -40,10 +47,23 @@ async function run(){
  const material=JSON.parse(localStorage.getItem('studymate_materials'))[0];check(material.chunks.length>0,'pasted upload extracts real chunks');
  await wait(()=>button('Deselect All'));button('Deselect All').click();await wait(()=>disk().some(s=>s.sourceScope?.selectedMaterialIds.length===0&&s.messages.length===0));check(true,'source controls persist empty selection');
  button('Select All').click();await wait(()=>disk().some(s=>s.messages.length===0&&s.sourceScope?.selectedMaterialIds.includes(material.id)));
+ button('Grounded Study').click();await new Promise(r=>setTimeout(r,30));await send('Explain inheritance');await wait(()=>calls.length===3);
+ check(calls[2].snapshot.mode==='grounded_study'&&calls[2].snapshot.sourceScope.selectedMaterialIds.includes(material.id),'Grounded Study uses the session source selection');
+ const chunk=material.chunks[0];calls[2].resolve(new Response(JSON.stringify({route:'grounded',answer:'Inheritance reuses parent behavior [PASSAGE 1].',isGroundingVerified:true,citations:[{id:'browser-cite',chunkId:chunk.id,materialId:material.id,materialTitle:material.title,anchorLabel:chunk.anchorLabel,sectionHeading:chunk.sectionHeading,excerpt:chunk.extractedText,relevanceScore:0.9}]}),{headers:{'content-type':'application/json'}}));
+ await wait(()=>document.querySelector('button[title^="Inspect citation from"]'));document.querySelector('button[title^="Inspect citation from"]').click();
+ await wait(()=>document.querySelector('[role="dialog"]'));check(document.querySelector('[role="dialog"]').textContent.includes('Inheritance'),'grounded citation opens extracted source inspector');document.querySelector('[aria-label="Close dialog"]').click();
  document.querySelector('#studio-tab-quizzes').click();
  await wait(()=>document.querySelector('[title="Start Docked in Sidebar"]')||Array.from(document.querySelectorAll('button')).some(b=>b.textContent.includes('Take a Concept Quiz')));
  const quiz=document.querySelector('[title="Start Docked in Sidebar"]')||Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Take a Concept Quiz'));quiz.click();
  await wait(()=>document.querySelector('[title="Exit Quiz"]'));check(true,'quiz launches from selected uploaded notes');
+ for(let step=0;step<12&&!JSON.parse(localStorage.getItem('studymate_attempts')||'[]').length;step++){
+   const option=document.getElementById('quiz-option-0')||document.getElementById('floating-quiz-option-0');check(Boolean(option),'quiz option is available');option.click();
+   await wait(()=>!(document.getElementById('check-answer-btn')||document.getElementById('floating-check-answer-btn')).disabled);
+   (document.getElementById('check-answer-btn')||document.getElementById('floating-check-answer-btn')).click();
+   await wait(()=>document.getElementById('next-question-btn')||document.getElementById('floating-next-question-btn'));
+   (document.getElementById('next-question-btn')||document.getElementById('floating-next-question-btn')).click();await new Promise(r=>setTimeout(r,15));
+ }
+ check(JSON.parse(localStorage.getItem('studymate_attempts')||'[]')[0]?.totalQuestions>0,'quiz completion persists an attempt');
  document.querySelector('[title="Exit Quiz"]').click();document.querySelector('[title="Tune Tutor Persona & Settings"]').click();
  await wait(()=>button('Save Preferences'));button('Save Preferences').click();await wait(()=>localStorage.getItem('studymate_tutor_preferences'));check(true,'tutor preference save remains operational');
  const result=document.createElement('pre');result.id='result';result.textContent='PASS '+JSON.stringify(checks);document.body.append(result);

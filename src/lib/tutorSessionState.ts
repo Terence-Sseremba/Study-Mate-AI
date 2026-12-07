@@ -19,10 +19,16 @@ export interface ManagedTutorSession extends TutorSession {
 const mode = (v: unknown): v is TutorInteractionMode => v === 'smart_tutor' || v === 'grounded_study';
 const id = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= 200;
 const clone = <T>(value: T): T => structuredClone(value);
+export const MAX_SELECTED_SOURCES = 100;
+
+/** Bound the default selection, never the learner's material library. */
+export function initialSourceSelection(materials: StudyMaterial[]): string[] {
+  return [...new Set(materials.map(material => material.id).filter(id))].sort().slice(0, MAX_SELECTED_SOURCES);
+}
 
 export function isSourceScope(v: unknown): v is SourceScopeV1 {
   return record(v) && keysOnly(v, ['version', 'selectedMaterialIds', 'materialIdFilter']) &&
-    v.version === 1 && Array.isArray(v.selectedMaterialIds) && v.selectedMaterialIds.length <= 100 &&
+    v.version === 1 && Array.isArray(v.selectedMaterialIds) && v.selectedMaterialIds.length <= MAX_SELECTED_SOURCES &&
     v.selectedMaterialIds.every(id) && new Set(v.selectedMaterialIds).size === v.selectedMaterialIds.length &&
     (v.materialIdFilter === undefined || (id(v.materialIdFilter) && v.selectedMaterialIds.includes(v.materialIdFilter)));
 }
@@ -281,9 +287,15 @@ export function finishRequest(store: SessionStore, sessionId: string, generation
 
 export function pruneCompletedSessions(store: SessionStore, limit = 25): SessionStore {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid retention limit');
-  const pinned = store.sessions.filter(s => s.id === store.activeSessionId || !isManagedSession(s) ||
-    s.lifecycle.requests.some(r => r.status === 'pending' || r.status === 'interrupted' ||
-      (r.status === 'failed' && r.error?.retryable)));
+  const pinned = store.sessions.filter(s => {
+    if (s.id === store.activeSessionId || !isManagedSession(s)) return true;
+    // A completed retry supersedes earlier failures for the same logical turn.
+    // Failures on other turns remain unresolved and keep their protection.
+    const latestByTurn = new Map<string, TutorRequestRecordV1>();
+    for (const request of s.lifecycle.requests) latestByTurn.set(request.turnId, request);
+    return [...latestByTurn.values()].some(r => r.status === 'pending' || r.status === 'interrupted' ||
+      (r.status === 'failed' && r.error?.retryable));
+  });
   const pinnedIds = new Set(pinned.map(s => s.id));
   const eligible = store.sessions.filter(s => !pinnedIds.has(s.id))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, Math.max(0, limit - pinned.length));

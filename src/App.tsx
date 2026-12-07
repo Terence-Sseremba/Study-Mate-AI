@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useTutorSessions } from './hooks/useTutorSessions';
-import { isManagedSession } from './lib/tutorSessionState';
+import { isManagedSession, MAX_SELECTED_SOURCES } from './lib/tutorSessionState';
+import { LearningDirectionPanel } from './components/tutor/LearningDirectionPanel';
 import { AppShell, SectionType } from './components/layout/AppShell';
 import { WorkspaceView } from './components/workspace/WorkspaceView';
 import { SourceChunkViewerModal } from './components/common/SourceChunkViewerModal';
@@ -303,7 +304,7 @@ export default function App() {
     setMaterials(updated);
     setStoredMaterials(updated);
     if (isManagedSession(active)) sessions.act(() => coordinator.changeScope(active.id, { version: 1,
-      selectedMaterialIds: [...active.sourceScope.selectedMaterialIds, normalized.id] }, tutorInteractionMode));
+      selectedMaterialIds: [...active.sourceScope.selectedMaterialIds, normalized.id].slice(0, MAX_SELECTED_SOURCES) }, tutorInteractionMode));
   };
 
   // Delete material handler
@@ -556,6 +557,7 @@ export default function App() {
           </div>
         )}
         <WorkspaceView
+          learningDirectionSlot={<LearningDirectionPanel key={active.id} {...sessions.directionPanelProps} />}
           preferredName={isFirstVisit ? undefined : student.name}
           materials={materials}
           messages={tutorMessages}
