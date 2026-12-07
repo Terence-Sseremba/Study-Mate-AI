@@ -231,6 +231,15 @@ export function setStoredTutorInteractionMode(
 const STORAGE_KEY_TUTOR_SESSIONS = 'studymate_tutor_sessions_v1';
 const STORAGE_KEY_SAVED_NOTES = 'studymate_saved_notes_v1';
 
+/** Fail closed on corrupt/inaccessible storage; never overwrite it with an empty list. */
+export function getStoredSessionsStrict(): import('../types').TutorSession[] {
+  const data = window.localStorage.getItem(STORAGE_KEY_TUTOR_SESSIONS);
+  if (data === null) return [];
+  const parsed: unknown = JSON.parse(data);
+  if (!Array.isArray(parsed)) throw new Error('Saved conversations are invalid');
+  return parsed;
+}
+
 export function getStoredSessions(): import('../types').TutorSession[] {
   if (!isStorageAvailable()) return [];
   try {

@@ -11,6 +11,8 @@ import {
 } from '../lib/documentRetrieval.ts';
 import { generateContentWithRetry, geminiFailureResponse, type RetryResult } from './geminiResilience.ts';
 import { prepareConversation, resolveRetrievalQuestion } from './conversationContext.ts';
+import { validateTutorEnvelope } from './tutorEnvelope.ts';
+import { learningDirectionInstructions } from '../lib/learningDirection.ts';
 
 // Ensure Node's TLS root store includes Windows/OS system certificates so
 // outbound HTTPS requests to generativelanguage.googleapis.com succeed reliably.
@@ -130,7 +132,9 @@ export async function handleTutorChatRequest(req: any, res: any): Promise<void> 
       sendJson(400, { error: 'Invalid JSON request payload', route: 'error' });
       return;
     }
-    const data = parsed.data;
+    let data: Record<string, any>;
+    try { data = await validateTutorEnvelope(parsed.data); }
+    catch { sendJson(400, { error: 'Invalid tutor request or source snapshot', route: 'error', canRetry: false }); return; }
 
               const {
                 question: rawQuestion,
@@ -146,6 +150,7 @@ export async function handleTutorChatRequest(req: any, res: any): Promise<void> 
                 tutorMode: rawTutorMode,
                 simulateError, // For controlled resilience testing
                 history,
+                learningDirection,
               } = data;
 
               const question = rawQuestion || rawQuery || rawUserMessage;
@@ -213,11 +218,13 @@ export async function handleTutorChatRequest(req: any, res: any): Promise<void> 
               const hasApiKey = Boolean(apiKey);
 
               // Build effective system instructions using our dedicated module
-              const effectiveSystemPrompt = preferences
+              const preferencePrompt = preferences
                 ? buildEffectiveTutorInstructions(preferences as TutorPreferences, {
                     studentName,
                   })
                 : 'You are StudyMate AI, an academic tutor. Answer directly, explain clearly, and use examples where useful. Do not append a knowledge check unless requested.';
+              const effectiveSystemPrompt = preferencePrompt +
+                (learningDirection ? learningDirectionInstructions(learningDirection) : '');
 
               // =========================================================================
               // RELEVANCE & INTENT ROUTER
