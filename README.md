@@ -1,333 +1,136 @@
- # StudyMate AI 🎓
-### Your Learning Materials. Your Personal AI Tutor.
+# StudyMate AI
 
-**StudyMate AI** is an AI-powered study companion designed to help students learn more effectively using their own educational materials.
+### A Learning Companion That Understands You First
 
-Developed for the **Multimodal AI Hackathon 2026 — Track D: Personalized Tutoring & Adaptive Learning**, the project combines document-based learning, generative AI, source-grounded explanations, and interactive study tools in a unified student-focused workspace.
+StudyMate AI brings course materials, tutoring conversations, and practice into one learning workspace. Tell the tutor what you want to learn and how you want help, then explore explanations with references you can inspect.
 
-Our goal is simple: **make AI-powered learning more personalized, transparent, and accessible.**
+## Features
 
----
+- **Smart Tutor:** Uses relevant uploaded passages when available and can fall back to general academic knowledge when the materials do not answer the question. General answers are labeled separately from source-based responses.
+- **Grounded Study:** Restricts tutoring to selected study materials. A relevance gate returns an insufficient-information response when it cannot find enough supporting content, rather than falling back to general knowledge.
+- **Citations and source inspection:** Open extracted passages and available page, slide, or section references to check the evidence behind a response. Word and text documents use section anchors rather than invented page numbers.
+- **Learning Direction:** Save an explicit learning objective, preferred help style (Explain, Step by step, Hints, or Check understanding), context, and explanation adjustments for each conversation. These settings guide teaching; they do not supply facts or override Grounded Study source boundaries.
+- **Conversation persistence:** Switch between conversations and restore messages, source selections, tutor mode, and Learning Direction after a reload in the same browser. Requests retain their originating conversation so a response arriving after a switch belongs to the correct conversation.
+- **Quizzes and review:** Practise with multiple-choice questions built locally from extracted passages, view scores and source feedback, and schedule spaced reviews from completed attempts. Questions and distractors use templates; this is not a Gemini-generated or validated adaptive assessment engine.
+- **Study materials and notes:** Upload PDF, DOCX, PPTX, Markdown, and plain-text documents, inspect indexed chunks, and save study notes. Document uploads have a 30 MB per-file limit.
 
-## 1. Inspiration
+## How it works
 
-Students often study from scattered resources, including lecture notes, PDF documents, Word files, and presentation slides.
+1. The browser extracts text from course documents and organizes it into chunks with source locations.
+2. A tutor request sends the question, selected extracted materials, compatible conversation history, preferences, and a snapshot of Learning Direction to the server.
+3. Local retrieval logic scores passages using keyword, stemming, and synonym heuristics, then applies a relevance threshold. There is no external vector database or embedding service in this implementation.
+4. The server calls Gemini for tutoring according to the selected mode and returns the answer with available citations. Grounded Study can refuse insufficient evidence before calling Gemini.
+5. The browser saves learning state locally. Relevant extracted passages and conversation context are sent to Gemini through the server when generating an answer.
 
-Finding relevant information across these materials can be time-consuming, while general-purpose AI assistants may provide explanations that do not reflect what students are actually learning in class.
+Learning Direction is learner-controlled, not automatically inferred from chat. A new direction affects subsequent requests; an in-flight request keeps the snapshot with which it started.
 
-We wanted to explore a different approach: an AI study companion that could work with students' own learning materials, help them understand difficult concepts, and support more active learning.
+## Technology stack
 
-This inspired **StudyMate AI**.
+| Layer | Implementation |
+| --- | --- |
+| Interface | React 19, TypeScript, Vite 8 |
+| Styling and interaction | Tailwind CSS 4, Motion, Lucide icons, KaTeX |
+| Document extraction | PDF.js (`pdfjs-dist`), Mammoth for DOCX, JSZip for PPTX |
+| Retrieval | In-process passage scoring and relevance gating |
+| AI | Google Gen AI SDK (`@google/genai`), server-side Gemini requests |
+| API | Vite development middleware; Vercel-compatible functions in `api/` |
+| Persistence | Browser `localStorage`; no account-backed database or cross-device sync |
+| Tests | Node test runner with `tsx`; browser tests use headless Chrome |
 
-## 2. The Problem
+The server currently hardcodes the model identifier `gemini-3.6-flash`. This describes the code configuration, not a guarantee of provider availability or access for a particular API key.
 
-Traditional study workflows present several challenges:
-
-- Learning materials are scattered across different files and formats.
-- Students spend time searching for explanations instead of understanding concepts.
-- General AI responses may not align with uploaded coursework.
-- Students need opportunities to practise and evaluate their understanding.
-- Reliable, accessible learning support can be difficult to obtain.
-
-**StudyMate AI addresses these challenges by bringing study materials and AI-assisted learning into one environment.**
-
-## 3. Our Solution
-
-StudyMate AI provides a personalized learning workspace where students can upload supported educational resources, ask academic questions, and explore explanations connected to their learning materials.
-
-The learning journey follows five steps:
-
-**Upload → Explore → Ask → Understand → Practise**
-
-### Key Features
-
-**Document-Based Learning**
-
-Students can upload supported learning documents for processing and use within their study sessions.
-
-**Smart Tutor**
-
-A flexible tutoring mode designed to answer questions using relevant uploaded material when available, while also supporting general academic explanations.
-
-**Grounded Study**
-
-A source-restricted mode designed to generate answers from selected uploaded materials rather than relying on unrelated general knowledge.
-
-**Source Grounding Inspector**
-
-Allows students to inspect extracted passages and source information, supporting transparency and verification.
-
-**AI-Powered Explanations**
-
-Helps students explore concepts through structured, understandable academic explanations.
-
-**Quiz-Based Learning**
-
-Quiz functionality is part of the project's assessment workflow, intended to help students practise and reinforce their understanding. Its reliability and availability depend on the deployed version.
-
-**Organized Study Workspace**
-
-The interface follows a three-panel design philosophy:
-
-- **Left:** Uploaded sources and learning materials.
-- **Center:** Active tutoring conversation.
-- **Right:** Supporting study tools and conversation history.
-
-The design emphasizes clarity, accessibility, and reduced visual clutter.
-
-## 4. Technology Stack
-
-| Technology | Purpose |
-|---|---|
-| React | Frontend user interface |
-| TypeScript | Application development |
-| Vite | Frontend development and builds |
-| Google Gemini API | AI-powered tutoring |
-| Google AI Studio | AI experimentation and prototyping |
-| Google Stitch | UI design exploration |
-| GitHub | Version control and collaboration |
-| Vercel | Application deployment |
-
-The project uses additional packages documented in `package.json`.
-
-## 5. How StudyMate AI Works
-
-1. A student uploads supported course materials.
-2. The application extracts and organizes usable document content.
-3. The student selects relevant learning sources.
-4. The student asks a question or requests an explanation.
-5. The application identifies potentially relevant source passages.
-6. The AI tutor generates a response according to the selected learning mode.
-7. Available source references help the student examine supporting evidence.
-8. Assessment features support further practice where implemented.
-
-This approach is designed to make AI explanations more relevant to students' learning contexts.
-
----
-
-## 6. Getting Started
+## Local setup
 
 ### Prerequisites
 
-Before running StudyMate AI locally, install:
+- Node.js 22.13 or later compatible with the installed dependencies (Node 24 LTS is a suitable starting point).
+- npm and Git.
+- A Gemini API key with access to the configured model for live tutoring.
 
-- Node.js
-- npm
-- Git
-
-A valid Gemini API credential is required for Gemini-powered functionality.
-
-### Step 1: Clone the Repository
-
-```bash
+```sh
 git clone https://github.com/Terence-Sseremba/Study-Mate-AI.git
-```
-
-### Step 2: Open the Project Directory
-
-```bash
 cd Study-Mate-AI
+npm ci
 ```
 
-### Step 3: Install Dependencies
+Create `.env.local` in the repository root and add your own credential:
 
-```bash
-npm install
+```dotenv
+GEMINI_API_KEY=replace_with_your_own_key
+GEMINI_TIMEOUT_MS=30000
 ```
 
-### Step 4: Configure Environment Variables
+The committed `.env.example` currently lists only the optional timeout; copying it alone does not configure live tutoring.
 
-Create a `.env.local` file in the project root.
+| Variable | Purpose |
+| --- | --- |
+| `GEMINI_API_KEY` | Server-side credential required for Gemini-generated answers. |
+| `GEMINI_TIMEOUT_MS` | Optional per-attempt request timeout in milliseconds; defaults to `30000`. |
+| `STUDYMATE_HISTORY_CHAR_BUDGET` | Optional server history character budget; defaults to `24000`, accepts values from `4000`, and caps at `60000`. Client request validation still bounds the submitted history. |
+| `DISABLE_HMR` | Optional development setting: `true` disables hot reload and file watching. Leave unset for normal local development. |
 
-The original Google AI Studio project documentation specifies:
+Keep real credentials out of source control, screenshots, and logs. `.env.local` is ignored by Git. Do not rename the key to a `VITE_` variable, which would expose it to client code. In hosting, configure credentials as server environment variables.
 
-```env
-GEMINI_API_KEY=your_gemini_api_key_here
-```
+Start the application:
 
-Replace the placeholder with your own API credential.
-
-**Security:** Never commit real API keys to GitHub. Keep secrets in environment variables and use server-side handling for sensitive credentials.
-
-Depending on the current implementation, additional environment variables or backend configuration may be required. Review the application's current configuration before deployment.
-
-### Step 5: Start the Application
-
-```bash
+```sh
 npm run dev
 ```
 
-Open the local development address displayed in your terminal.
+Open the URL printed by Vite, normally `http://localhost:3000`. The development server includes the API middleware; no separate API process is needed.
 
-If the current application uses a separate API server, ensure that the backend is also running and correctly configured.
+Visit `/api/status` to check whether a key is configured. `apiKeyConfigured: true` only confirms that a value was found; it does not validate the key, model access, quota, or a successful Gemini request. Without a usable key, live tutor generation returns an error rather than a fabricated answer. Document extraction and local quiz practice can still be used.
 
-### Step 6: Build for Production
+### Checks and production build
 
-```bash
+```sh
+npm run lint
 npm run build
 ```
 
-The Vite production build normally generates frontend assets in the `dist` directory.
+`lint` runs TypeScript checking (`tsc --noEmit`). The production frontend is written to `dist/`.
 
-## 7. Deployment
+There is no `npm test` script. To discover and run the checked-in tests in PowerShell:
 
-StudyMate AI uses GitHub for source control and Vercel for web deployment.
+```powershell
+$testFiles = @(Get-ChildItem src -Recurse -File | Where-Object { $_.Name -match '\.test\.(ts|tsx)$' } | ForEach-Object { $_.FullName })
+node --import tsx --test $testFiles
+```
 
-A typical deployment workflow involves:
-
-1. Connecting the GitHub repository to Vercel.
-2. Selecting the correct project root.
-3. Configuring the Vite build.
-4. Adding required environment variables securely.
-5. Deploying the application.
-6. Testing document uploads, tutoring modes, API connectivity, and source-grounded responses.
-
-**Note:** A successful frontend build does not guarantee that backend API routes are functioning. The deployed application must be tested end to end.
-
-## 8. Development Challenges
-
-Throughout development, our team encountered several technical challenges.
-
-### Source Grounding
-
-Ensuring that the AI uses relevant uploaded content without forcing unrelated material into answers.
-
-### Tutor Mode Separation
-
-Distinguishing between flexible general tutoring and responses restricted to uploaded sources.
-
-### Document Processing
-
-Extracting useful information from educational documents and maintaining meaningful source references.
-
-### API Reliability
-
-Handling model availability, API timeouts, usage limits, and unexpected server responses.
-
-### Interface Integration
-
-Integrating a redesigned student-facing interface while preserving existing application functionality.
+Browser tests currently look for Chrome at `C:/Program Files/Google/Chrome/Application/chrome.exe` and skip when it is unavailable. The real-PDF test also skips when its developer-specific external fixture is absent. Review skips as well as failures.
 
 ### Deployment
 
-Moving from a development environment to a publicly accessible application and verifying production behavior.
+The repository supplies `GET /api/status`, `POST /api/tutor`, and `POST /api/tutor/chat` as Vercel-compatible function entry points sharing the development handler. A Vercel deployment needs both the Vite frontend build and these server functions, plus the server environment variables above.
 
-These experiences strengthened our understanding of software testing, debugging, system integration, and responsible AI development.
+`npm run preview` previews frontend assets only: the API plugin registers development middleware, not preview middleware. A static `dist/` host likewise needs a separately deployed compatible API. Verify a real tutor request in the target deployment after checking `/api/status`.
 
-## 9. What We Learned
+## Short demo flow
 
-Building StudyMate AI reinforced several lessons:
+Before presenting, use one browser tab and confirm that the intended deployment can complete a real Gemini request.
 
-- Reliable AI systems require more than successful model responses.
-- Source relevance matters as much as answer quality.
-- A polished interface must be supported by working functionality.
-- AI-assisted code requires human review and testing.
-- Collaboration and version control are essential when working under deadlines.
-- Deployment is part of development, not simply the final step.
+1. Upload a short, text-based course document and inspect its extracted passages.
+2. Open a conversation, save a learning objective in **Learning Direction**, and choose **Step by step**.
+3. Select the document, choose **Grounded Study**, and ask about a concept explicitly covered in it. Open a returned citation and compare the explanation with the passage.
+4. Ask something outside the document's scope to show the insufficient-information behavior. Switch to **Smart Tutor** to demonstrate general tutoring separately.
+5. Switch conversations, return, and reload to show that the saved direction and messages persist. Finish a short quiz and show the score and source feedback.
 
-Most importantly, we learned that **AI tools can accelerate development, but developers remain responsible for understanding and validating what they build.**
+Allow extra time for model latency. If using recorded or mocked output as a fallback, identify it clearly.
 
----
+## Verification and known limitations
 
-## 10. AI Tools & Development Transparency
+- **Implemented does not mean live verified.** Automated coverage includes routing, session ownership, Learning Direction, persistence, and browser interactions. Tutor responses in the reported integration checks were mocked. No live Gemini smoke test was performed as part of this README refresh; deployed credentials or passing mocked tests do not prove live model behavior.
+- **Grounding is a safeguard, not a correctness guarantee.** Retrieval uses heuristics, and citations identify supporting passages rather than independently verifying every generated claim. Check answers against the source text.
+- **Text extraction has limits.** There is no OCR for scanned pages or image-only slides, and visual diagrams are not interpreted. Legacy binary `.ppt` files are not supported by the OpenXML extractor even though the file picker may accept the extension; convert them to `.pptx`.
+- **Persistence is local and bounded.** Clearing browser storage loses saved state, quotas can prevent saves, and conversations do not sync across devices. Retention targets 25 conversations while protecting the active conversation and sessions with unresolved requests; older eligible conversations can be removed. Only bounded, compatible history is sent to the tutor, not the entire archive.
+- **Practice is heuristic.** Template questions, distractors, difficulty labels, and progress indicators are study aids, not validated measures of mastery or guaranteed personalization.
+- **Provider and deployment constraints remain.** Gemini availability, model access, quotas, network failures, and timeouts can interrupt tutoring. Missing or invalid credentials do not trigger an offline AI tutor. Large application and PDF-worker bundles can affect initial loading.
+- **Further verification is needed.** Live Gemini behavior for the integrated flow, physical-device behavior, and coordination across multiple browser tabs remain outside the reported automated verification.
 
-StudyMate AI was developed through human-led planning, collaboration, testing, and AI-assisted development workflows.
+## Contributors and ownership
 
-We acknowledge the use of AI tools throughout the project.
+Project lead: **Terence Sseremba**. Team members: **Lule Aaron, Nabuufu Tina Linah, Antengorit Anne Grace, and Mukundane Silver**.
 
-### AI Tools Used
+Development combines human planning, review, and testing with AI-assisted tooling.
 
-**ChatGPT — OpenAI**
-
-Assisted with problem analysis, solution planning, debugging strategies, implementation instructions, documentation, and presentation preparation.
-
-**Google AI Studio / Gemini**
-
-Supported AI application prototyping, experimentation, and development of Gemini-powered tutoring functionality.
-
-**Google Stitch**
-
-Supported exploration and generation of frontend interface designs.
-
-**Antigravity**
-
-Supported frontend integration, code modifications, debugging, and development workflows.
-
-**Argon**
-
-Supported code inspection, debugging, and quality assurance during development, where used.
-
-### Human Contributions
-
-The StudyMate AI team was responsible for:
-
-- Identifying and understanding the learning problem.
-- Selecting and refining the project concept.
-- Planning features and prioritizing implementation.
-- Directing AI-assisted development.
-- Reviewing and testing generated outputs.
-- Investigating and resolving application problems.
-- Making interface and product decisions.
-- Coordinating development and deployment.
-- Preparing the hackathon submission.
-
-### Responsible AI Development
-
-AI assistance was used to accelerate development, not to eliminate human oversight.
-
-Our team takes responsibility for the submitted implementation and acknowledges that AI-generated code and recommendations require review, testing, and verification.
-
-This disclosure is provided in accordance with the hackathon's AI-tool transparency requirements.
-
----
-
-## 11. Future Improvements
-
-StudyMate AI is an evolving project.
-
-Potential improvements include:
-
-- Stronger document retrieval and citation accuracy.
-- More reliable grounded tutoring.
-- Improved topic organization.
-- Enhanced adaptive quizzes.
-- Personalized learning progress tracking.
-- Better support for mobile devices.
-- Optimizations for low-bandwidth learning environments.
-- Expanded support for educational content formats.
-
-These are development goals rather than claims about currently completed functionality.
-
-## 12. Project Team
-
-**Project:** StudyMate AI
-
-**Hackathon:** Multimodal AI Hackathon 2026
-
-**Track:** Track D — Personalized Tutoring & Adaptive Learning
-
-**Project Lead:** Terence Sseremba
-
-**Team Members:** [Lule Aaron,Nabuufu Tina Linah,Antengorit Anne Grace,Mukundane Silver]
-
-StudyMate AI was developed collaboratively through human creativity, technical experimentation, and responsible use of AI-assisted development tools.
-
-## 13. Copyright & Ownership
-
-**Copyright © 2026 StudyMate AI Contributors. All rights reserved.**
-
-StudyMate AI is developed by its contributors.
-
-Original source code, documentation, branding, and other original project materials are subject to applicable copyright protections.
-
-Unless otherwise specified by an applicable license, no permission is granted to copy, modify, redistribute, or commercially exploit original project materials without authorization from the respective rights holders.
-
-Third-party libraries, dependencies, and assets remain subject to their own licenses.
-
-The public availability of this repository does not automatically grant a general license to reuse its contents.
-
----
-
-### StudyMate AI — Study Smarter. Understand Deeper.
-
-*Built through collaboration, experimentation, and a shared commitment to making learning more accessible.*
+Copyright © 2026 StudyMate AI Contributors. All rights reserved. No general reuse license is granted by this README; third-party dependencies and assets retain their respective licenses.
