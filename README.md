@@ -308,7 +308,7 @@ These are development goals rather than claims about currently completed functio
 
 **Project Lead:** Terence Sseremba
 
-**Team Members:** [Lule Aaron,Nabuufu Tina Linah,Antengorit Anne Grace]
+**Team Members:** [Lule Aaron,Nabuufu Tina Linah,Antengorit Anne Grace,Mukundane Silver]
 
 StudyMate AI was developed collaboratively through human creativity, technical experimentation, and responsible use of AI-assisted development tools.
 
